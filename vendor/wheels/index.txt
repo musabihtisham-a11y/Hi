@@ -1,0 +1,15 @@
+beautifulsoup4-4.15.0-py3-none-any.whl
+certifi-2026.11.20-py3-none-any.whl
+charset_normalizer-3.5.3-py3-none-any.whl
+cobble-0.1.4-py3-none-any.whl
+defusedxml-0.7.1-py2.py3-none-any.whl
+idna-3.20-py3-none-any.whl
+mammoth-1.13.0-py2.py3-none-any.whl
+markdownify-1.2.4-py3-none-any.whl
+markitdown-0.1.7-py3-none-any.whl
+pdfminer_six-20260107-py3-none-any.whl
+requests-2.34.2-py3-none-any.whl
+six-1.17.0-py2.py3-none-any.whl
+soupsieve-4.1.4-py3-none-any.whl
+typing_extensions-4.16.0-py3-none-any.whl
+urllib3-2.8.0-py3-none-any.whl

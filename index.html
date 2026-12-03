@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Doc to Markdown</title>
+  <meta name="description" content="Turn PDFs, Word files and pictures into Markdown, on your device.">
+  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Doc → MD">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="modulepreload" href="js/app.js">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Doc <span aria-hidden="true">→</span><span class="sr-only">to</span> Markdown</h1>
+      <p class="engine" id="engine" aria-live="polite">Getting the converter ready…</p>
+    </header>
+
+    <label class="drop" id="drop">
+      <input id="picker" type="file" multiple
+        accept=".pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*">
+      <span class="drop-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6"/><path d="m9 14 3-3 3 3"/></svg>
+      </span>
+      <span class="drop-title">Choose files</span>
+      <span class="drop-hint">PDF, Word (.docx) or a picture · several at once is fine</span>
+    </label>
+
+    <details class="options card">
+      <summary>Options</summary>
+      <label class="switch">
+        <input type="checkbox" id="opt-ocr">
+        <span><strong>Read text in pictures</strong>
+          <small>Charts, infographics, screenshots and scanned pages. Slower, but nothing is missed.</small></span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="opt-fullpage">
+        <span><strong>Read every PDF page as a picture</strong>
+          <small>Use this when the text comes out jumbled or missing, as with infographic-heavy or badly made PDFs.</small></span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="opt-keepimages">
+        <span><strong>Keep pictures from Word files</strong>
+          <small>Embeds them in the Markdown. Makes the file much bigger.</small></span>
+      </label>
+    </details>
+
+    <section class="status card" id="status" hidden aria-live="polite">
+      <div class="status-row">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="status-text">Working…</span>
+      </div>
+      <div class="track"><div class="bar" id="bar"></div></div>
+      <button type="button" class="btn ghost" id="cancel">Stop</button>
+    </section>
+
+    <div class="list-head">
+      <h2>Converted</h2>
+      <button type="button" class="link" id="clear-all" hidden>Clear all</button>
+    </div>
+    <p class="empty" id="empty">Nothing yet. Converted files show up here and stay on this device.</p>
+    <section id="results"></section>
+
+    <footer>
+      Everything runs on your device. Files are never uploaded, and it works offline after the first visit.
+      Powered by <a href="https://github.com/microsoft/markitdown">MarkItDown</a>,
+      <a href="https://tesseract.projectnaptha.com/">Tesseract.js</a> and <a href="https://mozilla.github.io/pdf.js/">PDF.js</a>.
+    </footer>
+  </main>
+
+  <template id="result-template">
+    <details class="result card">
+      <summary>
+        <span class="name"></span>
+        <span class="meta"></span>
+      </summary>
+      <div class="actions">
+        <button type="button" class="btn primary copy">Copy</button>
+        <button type="button" class="btn share">Share</button>
+        <button type="button" class="btn download">Save .md</button>
+        <button type="button" class="btn ghost delete" aria-label="Remove">Remove</button>
+      </div>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" data-tab="preview">Preview</button>
+        <button type="button" class="tab" role="tab" data-tab="source">Markdown</button>
+      </div>
+      <div class="preview" role="tabpanel"></div>
+      <textarea class="source" role="tabpanel" spellcheck="false" aria-label="Markdown (editable)"></textarea>
+    </details>
+  </template>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

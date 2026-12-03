@@ -1,0 +1,68 @@
+"""Runs once inside Pyodide, before markitdown is imported.
+
+markitdown's full install pulls in packages with native code (magika,
+pdfplumber's pypdfium2/Pillow, cryptography) that have no browser build here.
+We register small stand-ins so markitdown imports cleanly:
+
+* magika: content sniffing. We pass the file extension instead, which is
+  all markitdown needs for PDF and Word files.
+* cryptography: pdfminer needs AES to open encrypted PDFs (many PDFs are
+  encrypted even though they open without a password). aes_shim.py is a
+  pure-Python AES with the same API.
+* pdfplumber: markitdown tries it first and falls back to pdfminer on any
+  error. pdfminer keeps a form-feed between pages, which the page uses to put
+  OCR text next to the page it came from.
+"""
+import io
+import sys
+import types
+
+
+def _module(name, **attrs):
+    mod = types.ModuleType(name)
+    mod.__dict__.update(attrs)
+    sys.modules[name] = mod
+    return mod
+
+
+class _NoGuess:
+    status = "unavailable"
+
+
+class _Magika:
+    def identify_stream(self, stream):
+        return _NoGuess()
+
+    def identify_bytes(self, data):
+        return _NoGuess()
+
+
+_module("magika", Magika=_Magika)
+
+
+def _plumber_open(*args, **kwargs):
+    raise RuntimeError("pdfplumber is not available in the browser build")
+
+
+_module("pdfplumber", open=_plumber_open)
+
+import aes_shim  # noqa: E402
+
+aes_shim.install()
+
+from markitdown import MarkItDown, StreamInfo  # noqa: E402
+
+_md = MarkItDown(enable_plugins=False)
+
+
+def convert(data, filename):
+    """Convert file bytes to Markdown. `data` is a JS Uint8Array or bytes."""
+    if hasattr(data, "to_py"):
+        data = data.to_py()
+    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else None
+    result = _md.convert_stream(
+        io.BytesIO(bytes(data)),
+        stream_info=StreamInfo(extension=ext, filename=filename),
+        keep_data_uris=True,
+    )
+    return result.markdown
