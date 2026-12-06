@@ -84,6 +84,7 @@ const kindOf = (file) => {
   const name = file.name.toLowerCase();
   if (file.type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
   if (name.endsWith('.docx')) return 'docx';
+  if (name.endsWith('.pptx')) return 'pptx';
   if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/.test(name)) return 'image';
   return 'other';
 };
@@ -136,7 +137,8 @@ async function convertPdf(file, bytes, report) {
   return { markdown: out.join('\n\n'), picturesRead: found };
 }
 
-async function convertDocx(file, bytes, report) {
+// Word and PowerPoint: markitdown, then OCR each embedded picture.
+async function convertOffice(file, bytes, report) {
   report('Converting…', 0.3);
   let md = await markitdown(file.name, bytes);
   checkCancel();
@@ -186,7 +188,7 @@ async function convertFile(file, index, total) {
   } else {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (kind === 'pdf') result = await convertPdf(file, bytes, report);
-    else if (kind === 'docx') result = await convertDocx(file, bytes, report);
+    else if (kind === 'docx' || kind === 'pptx') result = await convertOffice(file, bytes, report);
     else { report('Converting…', 0.3); result = await markitdown(file.name, bytes); }
   }
   if (typeof result === 'string') result = { markdown: result, picturesRead: 0 };
@@ -204,10 +206,10 @@ async function convertFile(file, index, total) {
 function friendlyError(file, err) {
   const msg = String(err?.message || err);
   if (/UnsupportedFormat|not supported|MissingDependency/i.test(msg)) {
-    return `This file type isn't supported here. Try a PDF, a Word file (.docx) or a picture.`;
+    return `This file type isn't supported here. Try a PDF, Word (.docx), PowerPoint (.pptx) or a picture.`;
   }
   if (/password|PDFPasswordIncorrect|encrypt/i.test(msg)) return 'This PDF is password-protected.';
-  if (/\.doc$/i.test(file.name)) return 'Old .doc files aren\'t supported. Save it as .docx first.';
+  if (/\.(doc|ppt)$/i.test(file.name)) return 'Old .doc and .ppt files aren\'t supported. Save as .docx or .pptx first.';
   return msg;
 }
 

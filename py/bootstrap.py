@@ -51,8 +51,12 @@ import aes_shim  # noqa: E402
 aes_shim.install()
 
 from markitdown import MarkItDown, StreamInfo  # noqa: E402
+from pptx_lite import PptxLiteConverter  # noqa: E402
 
 _md = MarkItDown(enable_plugins=False)
+# python-pptx (lxml, Pillow) has no browser build; this reads .pptx with the
+# standard library and gives the same Markdown. Tried before the built-in one.
+_md.register_converter(PptxLiteConverter(), priority=-1.0)
 
 
 def convert(data, filename):

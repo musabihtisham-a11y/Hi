@@ -1,7 +1,7 @@
 {
   "name": "Doc to Markdown",
   "short_name": "Doc → MD",
-  "description": "Turn PDFs, Word files and pictures into Markdown, on your device.",
+  "description": "Turn PDFs, Word and PowerPoint files and pictures into Markdown, on your device.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -22,6 +22,7 @@
           "name": "files",
           "accept": ["application/pdf", ".pdf",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx",
             "image/*"]
         }
       ]

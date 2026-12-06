@@ -22,7 +22,7 @@ async function boot() {
   }));
 
   progress('Loading markitdown…', 0.85);
-  for (const file of ['aes_shim.py', 'bootstrap.py']) {
+  for (const file of ['aes_shim.py', 'pptx_lite.py', 'bootstrap.py']) {
     const src = await (await fetch(new URL('py/' + file, base))).text();
     pyodide.FS.writeFile('/home/pyodide/' + (file === 'bootstrap.py' ? 'mdboot.py' : file), src);
   }

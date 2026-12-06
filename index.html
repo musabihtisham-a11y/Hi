@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Doc to Markdown</title>
-  <meta name="description" content="Turn PDFs, Word files and pictures into Markdown, on your device.">
+  <meta name="description" content="Turn PDFs, Word and PowerPoint files and pictures into Markdown, on your device.">
   <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#16181c" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="manifest.webmanifest">
@@ -24,12 +24,12 @@
 
     <label class="drop" id="drop">
       <input id="picker" type="file" multiple
-        accept=".pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*">
+        accept=".pdf,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation,image/*">
       <span class="drop-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 17v-6"/><path d="m9 14 3-3 3 3"/></svg>
       </span>
       <span class="drop-title">Choose files</span>
-      <span class="drop-hint">PDF, Word (.docx) or a picture · several at once is fine</span>
+      <span class="drop-hint">PDF, Word, PowerPoint or a picture · several at once is fine</span>
     </label>
 
     <details class="options card">
@@ -46,7 +46,7 @@
       </label>
       <label class="switch">
         <input type="checkbox" id="opt-keepimages">
-        <span><strong>Keep pictures from Word files</strong>
+        <span><strong>Keep pictures from Word and PowerPoint files</strong>
           <small>Embeds them in the Markdown. Makes the file much bigger.</small></span>
       </label>
     </details>
