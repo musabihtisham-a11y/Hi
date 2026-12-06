@@ -9,6 +9,7 @@ Shapes are ordered top-to-bottom, then left-to-right, as markitdown does.
 """
 import base64
 import html
+import urllib.parse
 import posixpath
 import re
 import zipfile
@@ -25,7 +26,15 @@ NS = {
     "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
     "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
     "asvg": "http://schemas.microsoft.com/office/drawing/2016/SVG/main",
+    "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
 }
+# "Strict" Office Open XML uses different namespace URIs for the same markup.
+STRICT_NS = [
+    (b"http://purl.oclc.org/ooxml/presentationml/main", NS["p"].encode()),
+    (b"http://purl.oclc.org/ooxml/drawingml/main", NS["a"].encode()),
+    (b"http://purl.oclc.org/ooxml/officeDocument/relationships", NS["r"].encode()),
+    (b"http://purl.oclc.org/ooxml/drawingml/chart", NS["c"].encode()),
+]
 R_ID = "{%s}id" % NS["r"]
 R_EMBED = "{%s}embed" % NS["r"]
 TAG = lambda prefix, name: "{%s}%s" % (NS[prefix], name)  # noqa: E731
@@ -42,15 +51,34 @@ class _Package:
         self.zip = zipfile.ZipFile(stream)
         self.names = set(self.zip.namelist())
 
+    def _name(self, path):
+        if path is None:
+            return None
+        path = path.lstrip("/")
+        if path in self.names:
+            return path
+        decoded = urllib.parse.unquote(path)
+        if decoded in self.names:
+            return decoded
+        lower = {n.lower(): n for n in self.names}
+        return lower.get(decoded.lower())
+
     def xml(self, path):
-        return ET.fromstring(self.zip.read(path)) if path in self.names else None
+        name = self._name(path)
+        if name is None:
+            return None
+        data = self.zip.read(name)
+        for strict, transitional in STRICT_NS:
+            data = data.replace(strict, transitional)
+        return ET.fromstring(data)
 
     def blob(self, path):
-        return self.zip.read(path) if path in self.names else None
+        name = self._name(path)
+        return self.zip.read(name) if name else None
 
     def rels(self, part):
         """{rId: (type, absolute target path)} for a part."""
-        folder, name = posixpath.split(part)
+        folder, name = posixpath.split(part.lstrip("/"))
         root = self.xml(posixpath.join(folder, "_rels", name + ".rels"))
         out = {}
         if root is None:
@@ -58,8 +86,11 @@ class _Package:
         for rel in root.findall("rel:Relationship", NS):
             if rel.get("TargetMode") == "External":
                 continue
-            target = posixpath.normpath(posixpath.join(folder, rel.get("Target", "")))
-            out[rel.get("Id")] = (rel.get("Type", "").rsplit("/", 1)[-1], target)
+            target = rel.get("Target", "")
+            # Targets are usually relative to the part's folder, but some
+            # exporters write absolute paths ("/ppt/slides/slide1.xml").
+            target = target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target)
+            out[rel.get("Id")] = (rel.get("Type", "").rsplit("/", 1)[-1], posixpath.normpath(target))
         return out
 
     def related(self, part, rel_type):
@@ -88,6 +119,24 @@ def _placeholder(shape):
     if ph is None:
         return None
     return ph.get("type", "body"), ph.get("idx", "0")
+
+
+SHAPE_TAGS = {TAG("p", "sp"), TAG("p", "pic"), TAG("p", "graphicFrame"), TAG("p", "grpSp")}
+
+
+def _shapes(parent):
+    """Shape children, unwrapping mc:AlternateContent (prefer the fallback)."""
+    out = []
+    for child in parent:
+        if child.tag in SHAPE_TAGS:
+            out.append(child)
+        elif child.tag == "{%s}AlternateContent" % NS["mc"]:
+            branch = child.find("mc:Fallback", NS)
+            if branch is None or not len(branch):
+                branch = child.find("mc:Choice", NS)
+            if branch is not None:
+                out.extend(_shapes(branch))
+    return out
 
 
 def _own_offset(shape):
@@ -153,19 +202,28 @@ class PptxLiteConverter(DocumentConverter):
 
     def convert(self, file_stream: BinaryIO, stream_info: StreamInfo, **kwargs: Any) -> DocumentConverterResult:
         pkg = _Package(file_stream)
-        pres_path = "ppt/presentation.xml"
+        main = pkg.related("", "officeDocument")
+        pres_path = main[0] if main else "ppt/presentation.xml"
         pres = pkg.xml(pres_path)
+        if pres is None:
+            raise ValueError("Not a PowerPoint file (no presentation part found)")
         pres_rels = pkg.rels(pres_path)
         slide_paths = [pres_rels[s.get(R_ID)][1] for s in pres.findall("p:sldIdLst/p:sldId", NS)
                        if s.get(R_ID) in pres_rels]
 
         md = ""
         for num, path in enumerate(slide_paths, 1):
-            slide = _Slide(pkg, path)
+            try:
+                slide = _Slide(pkg, path)
+            except Exception:
+                slide = None
+            if slide is None or slide.root is None:
+                md += f"\n\n<!-- Slide number: {num} -->\n[slide could not be read]"
+                continue
             md += f"\n\n<!-- Slide number: {num} -->\n"
             tree = slide.root.find("p:cSld/p:spTree", NS)
-            shapes = [s for s in tree if s.tag in (TAG("p", "sp"), TAG("p", "pic"), TAG("p", "graphicFrame"), TAG("p", "grpSp"))]
-            title = next((s for s in tree.iter(TAG("p", "sp"))
+            shapes = _shapes(tree) if tree is not None else []
+            title = next((s for s in (tree.iter(TAG("p", "sp")) if tree is not None else [])
                           if (_placeholder(s) or ("",))[0] in ("title", "ctrTitle")), None)
 
             def emit(shape):
@@ -186,12 +244,15 @@ class PptxLiteConverter(DocumentConverter):
                         text = _text_of(body)
                         md += ("# " + text.lstrip() + "\n") if shape is title else (text + "\n")
                 elif tag == TAG("p", "grpSp"):
-                    kids = [s for s in shape if s.tag in (TAG("p", "sp"), TAG("p", "pic"), TAG("p", "graphicFrame"), TAG("p", "grpSp"))]
+                    kids = _shapes(shape)
                     for kid in sorted(kids, key=_sort_key(slide)):
                         emit(kid)
 
             for shape in sorted(shapes, key=_sort_key(slide)):
-                emit(shape)
+                try:
+                    emit(shape)
+                except Exception:  # one odd shape shouldn't lose the slide
+                    md += "\n[unreadable shape]\n"
             md = md.strip()
 
             notes = pkg.related(path, "notesSlide")

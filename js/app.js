@@ -205,6 +205,9 @@ async function convertFile(file, index, total) {
 
 function friendlyError(file, err) {
   const msg = String(err?.message || err);
+  if (/\.pptx$/i.test(file.name) && /PptxLite/.test(msg)) {
+    return 'This PowerPoint couldn\'t be read. Tap Details and send me what it says.';
+  }
   if (/UnsupportedFormat|not supported|MissingDependency/i.test(msg)) {
     return `This file type isn't supported here. Try a PDF, Word (.docx), PowerPoint (.pptx) or a picture.`;
   }
@@ -230,7 +233,7 @@ async function handleFiles(fileList) {
       } catch (err) {
         if (err instanceof Cancelled) break;
         console.error(err);
-        renderError(files[i], friendlyError(files[i], err));
+        renderError(files[i], friendlyError(files[i], err), String(err?.message || err));
       }
     }
   } finally {
@@ -338,13 +341,15 @@ function renderResult(result, { open = false, prepend = false } = {}) {
   if (open) node.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-function renderError(file, message) {
+function renderError(file, message, details) {
   const div = document.createElement('div');
   div.className = 'error card';
   div.setAttribute('role', 'alert');
-  div.innerHTML = '<strong></strong><p></p><button type="button" class="btn ghost">Dismiss</button>';
+  div.innerHTML = '<strong></strong><p></p><details><summary>Details</summary><pre></pre></details>'
+    + '<button type="button" class="btn ghost">Dismiss</button>';
   div.querySelector('strong').textContent = file.name;
   div.querySelector('p').textContent = message;
+  div.querySelector('pre').textContent = details || message;
   div.querySelector('button').addEventListener('click', () => { div.remove(); updateEmpty(); });
   els.results.prepend(div);
 }

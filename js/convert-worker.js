@@ -46,7 +46,7 @@ onmessage = async ({ data }) => {
     // Python tracebacks are long; keep the exception line(s).
     const lines = msg.trim().split('\n');
     const at = lines.findLastIndex((l) => /^[\w.]+(Error|Exception)\b/.test(l));
-    const short = (at >= 0 ? lines.slice(at).join('\n') : lines.pop()).slice(0, 600);
+    const short = (at >= 0 ? lines.slice(at).join('\n') : lines.pop()).slice(0, 1500);
     postMessage({ id: data.id, ok: false, error: short });
   }
 };
