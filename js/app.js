@@ -1,7 +1,7 @@
 // Doc to Markdown: converts PDFs, Word files and pictures to Markdown on the
 // device. markitdown (Python, in a worker) does PDFs and Word; Tesseract
 // reads text inside pictures; nothing is uploaded anywhere.
-import { readText, imageToCanvas } from './ocr.js';
+import { readText, imageToCanvas, decodeImage, bitmapToCanvas, isTiny } from './ocr.js';
 import { openPdf, picturesOnPage } from './pdf-images.js';
 import { marked } from '../vendor/lib/marked.esm.js';
 import DOMPurify from '../vendor/lib/purify.es.mjs';
@@ -15,6 +15,7 @@ const els = {
   statusText: $('#status-text'),
   bar: $('#bar'),
   cancel: $('#cancel'),
+  skip: $('#skip-pictures'),
   results: $('#results'),
   empty: $('#empty'),
   engine: $('#engine'),
@@ -58,19 +59,29 @@ worker.onmessage = ({ data }) => {
   const p = pending.get(data.id);
   if (!p) return;
   pending.delete(data.id);
-  data.ok ? p.resolve(data.markdown) : p.reject(new Error(data.error));
+  data.ok ? p.resolve(data) : p.reject(new Error(data.error));
 };
-function markitdown(name, bytes) {
+const ask = (message, transfer = []) => new Promise((resolve, reject) => {
   const id = nextId++;
-  return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    worker.postMessage({ id, type: 'convert', name, bytes });
-  });
-}
+  pending.set(id, { resolve, reject });
+  worker.postMessage({ id, ...message }, transfer);
+});
+// Resolves {markdown, imageCount}. Pictures stay in the worker as md-image:N.
+const markitdown = async (name, bytes) => {
+  const { markdown, imageCount } = await ask({ type: 'convert', name, bytes });
+  return { markdown, imageCount };
+};
+// Bytes of picture n from the last conversion: {bytes: Uint8Array, contentType}.
+const getImage = async (n) => {
+  const { bytes, contentType } = await ask({ type: 'image', n });
+  return { bytes, contentType };
+};
+const releaseImages = () => worker.postMessage({ type: 'release' });
 
 // ---------- status ----------
 let busy = false;
 let cancelled = false;
+let skipPictures = false;
 function setStatus(text, fraction) {
   els.statusText.textContent = text;
   if (fraction != null) els.bar.style.width = `${Math.round(Math.min(1, fraction) * 100)}%`;
@@ -78,6 +89,23 @@ function setStatus(text, fraction) {
 class Cancelled extends Error {}
 const checkCancel = () => { if (cancelled) throw new Cancelled(); };
 els.cancel.addEventListener('click', () => { cancelled = true; setStatus('Stopping…'); });
+els.skip.addEventListener('click', () => { skipPictures = true; setStatus('Skipping pictures…'); });
+
+// Time per OCR'd picture in the current file, for the "about N min left" hint.
+let ocrStats = { n: 0, ms: 0 };
+async function timedRead(canvas, report) {
+  const t = performance.now();
+  const text = await readText(canvas, (s) => report(s));
+  ocrStats.n++;
+  ocrStats.ms += performance.now() - t;
+  return text;
+}
+function eta(remaining) {
+  if (!ocrStats.n || remaining <= 0) return '';
+  const sec = (ocrStats.ms / ocrStats.n / 1000) * remaining;
+  if (sec <= 20) return '';
+  return ` · about ${sec < 90 ? `${Math.round(sec / 10) * 10} sec` : `${Math.round(sec / 60)} min`} left`;
+}
 
 // ---------- conversion ----------
 const kindOf = (file) => {
@@ -98,7 +126,7 @@ const quote = (text) => text.split('\n').map((l) => (l ? `> ${escapeLine(l)}` : 
 
 async function convertPdf(file, bytes, report) {
   report('Reading text…', 0.3);
-  const md = await markitdown(file.name, bytes.slice());
+  const { markdown: md } = await markitdown(file.name, bytes.slice());
   checkCancel();
   // pdfminer separates pages with a form feed.
   const pages = md.split('\f');
@@ -113,13 +141,28 @@ async function convertPdf(file, bytes, report) {
       const text = (pages[n - 1] || '').trim();
       const pageHasText = text.replace(/\s/g, '').length >= 40;
       report(`Looking for pictures · page ${n} of ${pdf.numPages}`, 0.35 + 0.6 * ((n - 1) / pdf.numPages));
-      const pics = await picturesOnPage(pdf, n, { pageHasText, forceFullPage: settings.fullPage });
       const pageOut = [];
+      if (skipPictures) {
+        pageOut.push(text);
+        if (!pageHasText) pageOut.push(`*(page ${n} not read: pictures skipped)*`);
+        out.push(pageOut.filter(Boolean).join('\n\n'));
+        continue;
+      }
+      const pics = await picturesOnPage(pdf, n, { pageHasText, forceFullPage: settings.fullPage });
+      if (skipPictures) { // clicked while the page was being rendered
+        if (pics?.canvas) pics.canvas.width = pics.canvas.height = 0;
+        for (const c of pics?.canvases || []) c.width = c.height = 0;
+        pageOut.push(text);
+        if (!pageHasText) pageOut.push(`*(page ${n} not read: pictures skipped)*`);
+        out.push(pageOut.filter(Boolean).join('\n\n'));
+        continue;
+      }
       if (!pics) {
         pageOut.push(text);
       } else if (pics.kind === 'page') {
-        report(`Reading page ${n} of ${pdf.numPages} as an image`, 0.35 + 0.6 * ((n - 0.5) / pdf.numPages));
-        const ocr = await readText(pics.canvas, (s) => report(s));
+        report(`Reading page ${n} of ${pdf.numPages} as an image${eta(pdf.numPages - n + 1)}`,
+          0.35 + 0.6 * ((n - 0.5) / pdf.numPages));
+        const ocr = await timedRead(pics.canvas, report);
         pics.canvas.width = pics.canvas.height = 0;
         if (ocr) { found++; pageOut.push(`<!-- page ${n}: text read from page image -->\n\n${ocr}`); }
         else pageOut.push(text);
@@ -127,9 +170,11 @@ async function convertPdf(file, bytes, report) {
         pageOut.push(text);
         for (let i = 0; i < pics.canvases.length; i++) {
           checkCancel();
-          report(`Reading picture ${i + 1} of ${pics.canvases.length} · page ${n} of ${pdf.numPages}`,
-            0.35 + 0.6 * ((n - 1 + (i + 0.5) / pics.canvases.length) / pdf.numPages));
-          const ocr = await readText(pics.canvases[i], (s) => report(s));
+          if (skipPictures) { pics.canvases[i].width = pics.canvases[i].height = 0; continue; }
+          report(`Reading picture ${i + 1} of ${pics.canvases.length} · page ${n} of ${pdf.numPages}`
+            + eta(pics.canvases.length - i),
+          0.35 + 0.6 * ((n - 1 + (i + 0.5) / pics.canvases.length) / pdf.numPages));
+          const ocr = await timedRead(pics.canvases[i], report);
           pics.canvases[i].width = pics.canvases[i].height = 0;
           if (ocr) { found++; pageOut.push(`> **Text in picture (page ${n}):**\n>\n${quote(ocr)}`); }
         }
@@ -142,33 +187,60 @@ async function convertPdf(file, bytes, report) {
   return { markdown: out.join('\n\n'), picturesRead: found };
 }
 
-// Word and PowerPoint: markitdown, then OCR each embedded picture.
+const blobToDataUri = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+// Word and PowerPoint: markitdown, then OCR each embedded picture. The
+// Markdown refers to pictures as md-image:N; the bytes are fetched from the
+// worker one at a time, only for OCR or for "Keep pictures".
 async function convertOffice(file, bytes, report) {
-  report('Converting…', 0.3);
-  let md = await markitdown(file.name, bytes);
-  checkCancel();
-  const re = /!\[([^\]]*)\]\((data:image\/[^)\s]+)\)/g;
-  const matches = [...md.matchAll(re)];
-  if (!matches.length) return md;
-  const replacements = [];
-  let found = 0;
-  for (let i = 0; i < matches.length; i++) {
+  try {
+    report('Converting…', 0.3);
+    let { markdown: md } = await markitdown(file.name, bytes);
     checkCancel();
-    const [whole, alt, uri] = matches[i];
-    let ocr = '';
-    if (settings.ocr) {
-      report(`Reading picture ${i + 1} of ${matches.length}`, 0.4 + 0.55 * (i / matches.length));
-      try { ocr = await readText(await imageToCanvas(uri), (s) => report(s)); } catch { /* unreadable image format */ }
+    const re = /!\[([^\]]*)\]\(md-image:(\d+)\)/g;
+    const matches = [...md.matchAll(re)];
+    if (!matches.length) return md;
+    const replacements = [];
+    let found = 0;
+    for (let i = 0; i < matches.length; i++) {
+      checkCancel();
+      const [, alt, n] = matches[i];
+      let ocr = '';
+      let dataUri = '';
+      const wantOcr = settings.ocr && !skipPictures;
+      if (wantOcr || settings.keepImages) {
+        try {
+          const { bytes: imgBytes, contentType } = await getImage(Number(n));
+          const blob = new Blob([imgBytes], { type: contentType });
+          if (settings.keepImages) dataUri = await blobToDataUri(blob);
+          if (wantOcr) {
+            const bitmap = await decodeImage(blob);
+            if (isTiny(bitmap)) bitmap.close?.();
+            else {
+              report(`Reading picture ${i + 1} of ${matches.length}${eta(matches.length - i)}`,
+                0.4 + 0.55 * (i / matches.length));
+              ocr = await timedRead(bitmapToCanvas(bitmap), report);
+            }
+          }
+        } catch (e) { if (e instanceof Cancelled) throw e; /* unreadable image format */ }
+      }
+      const parts = [];
+      if (settings.keepImages && dataUri) parts.push(`![${alt}](${dataUri})`);
+      else if (!ocr) parts.push(alt ? `*(picture: ${alt})*` : '*(picture)*');
+      if (ocr) { found++; parts.push(`> **Text in picture${alt ? ` (${alt})` : ''}:**\n>\n${quote(ocr)}`); }
+      replacements.push(parts.join('\n\n'));
     }
-    const parts = [];
-    if (settings.keepImages) parts.push(whole);
-    else if (!ocr) parts.push(alt ? `*(picture: ${alt})*` : '*(picture)*');
-    if (ocr) { found++; parts.push(`> **Text in picture${alt ? ` (${alt})` : ''}:**\n>\n${quote(ocr)}`); }
-    replacements.push(parts.join('\n\n'));
+    let k = 0;
+    md = md.replace(re, () => `\n\n${replacements[k++]}\n\n`);
+    return { markdown: md, picturesRead: found };
+  } finally {
+    releaseImages();
   }
-  let k = 0;
-  md = md.replace(re, () => `\n\n${replacements[k++]}\n\n`);
-  return { markdown: md, picturesRead: found };
 }
 
 async function convertImage(file, report) {
@@ -182,7 +254,9 @@ async function convertImage(file, report) {
 const tidy = (md) => md.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
 
 async function convertFile(file, index, total) {
-  const prefix = total > 1 ? `${index + 1}/${total} · ${file.name}: ` : `${file.name}: `;
+  ocrStats = { n: 0, ms: 0 };
+  const large = file.size > 150e6 ? 'Large file, this may take several minutes. ' : '';
+  const prefix = large + (total > 1 ? `${index + 1}/${total} · ${file.name}: ` : `${file.name}: `);
   const report = (text, fraction) => setStatus(prefix + text,
     fraction == null ? null : (index + fraction) / total);
   const kind = kindOf(file);
@@ -194,7 +268,7 @@ async function convertFile(file, index, total) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (kind === 'pdf') result = await convertPdf(file, bytes, report);
     else if (kind === 'docx' || kind === 'pptx') result = await convertOffice(file, bytes, report);
-    else { report('Converting…', 0.3); result = await markitdown(file.name, bytes); }
+    else { report('Converting…', 0.3); result = (await markitdown(file.name, bytes)).markdown; }
   }
   if (typeof result === 'string') result = { markdown: result, picturesRead: 0 };
   return {
@@ -226,6 +300,7 @@ async function handleFiles(fileList) {
   if (!files.length || busy) return;
   busy = true;
   cancelled = false;
+  skipPictures = false;
   document.body.classList.add('busy');
   els.status.hidden = false;
   setStatus(engineReady ? 'Starting…' : 'Getting the converter ready (first time takes a moment)…', 0);

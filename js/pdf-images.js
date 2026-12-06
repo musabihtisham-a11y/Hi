@@ -86,6 +86,7 @@ function dedupe(boxes) {
 }
 
 const TARGET_LONG_SIDE = 2200; // px; about 190 dpi for A4, good for OCR
+const MAX_CROP_SIDE = 1600; // px; longest side of a picture crop sent to OCR
 const MAX_PIXELS = 12e6; // stay under mobile Safari's canvas limit
 
 /**
@@ -128,9 +129,13 @@ export async function picturesOnPage(pdf, pageNumber, { pageHasText, forceFullPa
 
     const canvases = boxes.map((b) => {
       const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(b.x2 - b.x));
-      c.height = Math.max(1, Math.round(b.y2 - b.y));
-      c.getContext('2d').drawImage(canvas, b.x, b.y, c.width, c.height, 0, 0, c.width, c.height);
+      const w = Math.max(1, Math.round(b.x2 - b.x));
+      const h = Math.max(1, Math.round(b.y2 - b.y));
+      // Big crops are scaled down: OCR time grows with pixels.
+      const k = Math.min(1, MAX_CROP_SIDE / Math.max(w, h));
+      c.width = Math.max(1, Math.round(w * k));
+      c.height = Math.max(1, Math.round(h * k));
+      c.getContext('2d').drawImage(canvas, b.x, b.y, w, h, 0, 0, c.width, c.height);
       return c;
     });
     canvas.width = canvas.height = 0; // free memory early on phones

@@ -1,6 +1,6 @@
 // Service worker: makes the app work offline and receives files shared to it
 // from other apps (Android share sheet, when installed).
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SHELL = `shell-${VERSION}`;
 const LIBS = `libs-${VERSION}`;
 const SHELL_FILES = [

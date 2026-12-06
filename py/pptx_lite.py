@@ -286,6 +286,10 @@ class PptxLiteConverter(DocumentConverter):
                 blob = slide.pkg.blob(target)
                 content_type = IMAGE_TYPES.get(posixpath.splitext(target)[1].lower(), "image/png")
 
+        sink = kwargs.get("image_sink")
+        if isinstance(sink, list) and blob is not None:
+            sink.append((blob, content_type))
+            return f"\n![{alt}](md-image:{len(sink) - 1})\n"
         if kwargs.get("keep_data_uris") and blob is not None:
             b64 = base64.b64encode(blob).decode()
             return f"\n![{alt}](data:{content_type};base64,{b64})\n"

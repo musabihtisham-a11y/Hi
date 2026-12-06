@@ -1,6 +1,9 @@
 // Web worker that runs markitdown in Pyodide, so the page stays responsive.
 // Messages in:  {id, type: 'convert', name, bytes}
-// Messages out: {type: 'progress', text, fraction} | {id, ok, markdown | error}
+//               {id, type: 'image', n}   bytes of picture n (md-image:n)
+//               {type: 'release'}        forget the pictures of the last file
+// Messages out: {type: 'progress', text, fraction}
+//               {id, ok, markdown, imageCount | bytes, contentType | error}
 import { loadPyodide } from '../vendor/pyodide/pyodide.mjs';
 
 const base = new URL('../', import.meta.url);
@@ -27,26 +30,42 @@ async function boot() {
     pyodide.FS.writeFile('/home/pyodide/' + (file === 'bootstrap.py' ? 'mdboot.py' : file), src);
   }
   pyodide.runPython('import sys; sys.path.insert(0, "/home/pyodide")');
-  const convert = pyodide.pyimport('mdboot').convert;
+  const mod = pyodide.pyimport('mdboot');
   progress('Ready', 1);
-  return convert;
+  return mod;
 }
 
 const ready = boot();
 ready.catch((e) => postMessage({ type: 'fatal', error: String(e) }));
 
+function fail(id, e) {
+  const msg = String(e?.message || e);
+  // Python tracebacks are long; keep the exception line(s).
+  const lines = msg.trim().split('\n');
+  const at = lines.findLastIndex((l) => /^[\w.]+(Error|Exception)\b/.test(l));
+  const short = (at >= 0 ? lines.slice(at).join('\n') : lines.pop()).slice(0, 1500);
+  postMessage({ id, ok: false, error: short });
+}
+
 onmessage = async ({ data }) => {
-  if (data.type !== 'convert') return;
   try {
-    const convert = await ready;
-    const markdown = convert(data.bytes, data.name);
-    postMessage({ id: data.id, ok: true, markdown });
+    const mod = await ready;
+    if (data.type === 'convert') {
+      const res = mod.convert(data.bytes, data.name);
+      const { markdown, imageCount } = res.toJs({ dict_converter: Object.fromEntries });
+      res.destroy?.();
+      postMessage({ id: data.id, ok: true, markdown, imageCount });
+    } else if (data.type === 'image') {
+      const pair = mod.get_image(data.n);
+      const [proxy, contentType] = pair.toJs();
+      const bytes = proxy.slice(); // copy out of the Python heap
+      proxy.destroy?.();
+      pair.destroy?.();
+      postMessage({ id: data.id, ok: true, bytes, contentType }, [bytes.buffer]);
+    } else if (data.type === 'release') {
+      mod.clear_images();
+    }
   } catch (e) {
-    const msg = String(e?.message || e);
-    // Python tracebacks are long; keep the exception line(s).
-    const lines = msg.trim().split('\n');
-    const at = lines.findLastIndex((l) => /^[\w.]+(Error|Exception)\b/.test(l));
-    const short = (at >= 0 ? lines.slice(at).join('\n') : lines.pop()).slice(0, 1500);
-    postMessage({ id: data.id, ok: false, error: short });
+    if (data.id != null) fail(data.id, e);
   }
 };

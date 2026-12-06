@@ -76,6 +76,7 @@ body.busy .drop { opacity: .55; pointer-events: none; }
 .track { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; }
 .bar { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 .status .btn { justify-self: start; }
+.status-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .spinner {
   width: 16px; height: 16px; flex: none; border-radius: 50%;
   border: 2px solid var(--line); border-top-color: var(--accent);

@@ -57,8 +57,11 @@ All libraries are copied into `vendor/` so the site needs no CDN.
 
 - First visit downloads about 15 MB (converter); the first file with pictures
   adds about 7 MB (text reader). Both are cached afterwards.
-- OCR is English only, and slow on long scanned PDFs (a few seconds per page).
-  The **Stop** button ends a long run.
+- OCR is English only. It takes a few seconds per picture (longer for big
+  scanned PDFs). **Skip pictures** stops reading pictures but still finishes
+  and saves the file; **Stop** ends the run and discards it. Pictures under
+  120 px on either side (icons, logos) in Word and PowerPoint files are
+  ignored.
 - Infographic OCR gives the words, not the layout: numbers and labels come
   out as lines of text.
 - Old `.doc`/`.ppt` files, Excel files and password-protected PDFs aren't

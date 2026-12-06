@@ -72,20 +72,25 @@ export async function readText(source, onStatus) {
   return text;
 }
 
-/** Draw any image (Blob/File/data URL) onto a canvas no larger than maxSide. */
-export async function imageToCanvas(src, maxSide = 2400) {
-  let bitmap;
-  if (typeof src === 'string') {
-    const blob = await (await fetch(src)).blob();
-    bitmap = await createImageBitmap(blob);
-  } else {
-    bitmap = await createImageBitmap(src);
-  }
+export const MAX_SIDE = 1600; // px; larger pictures are scaled down for OCR
+export const MIN_SIDE = 120; // px; smaller pictures are icons, logos, decorations
+
+/** Decode a Blob/File/data URL to an ImageBitmap (caller closes it). */
+export async function decodeImage(src) {
+  if (typeof src === 'string') src = await (await fetch(src)).blob();
+  return createImageBitmap(src);
+}
+
+/** True if the bitmap is too small (either side under MIN_SIDE) to hold readable text. */
+export const isTiny = (bitmap) => Math.min(bitmap.width, bitmap.height) < MIN_SIDE;
+
+/** Draw a decoded bitmap onto a canvas no larger than maxSide. Closes the bitmap. */
+export function bitmapToCanvas(bitmap, maxSide = MAX_SIDE) {
   let { width, height } = bitmap;
   // Small images (icons, tiny charts) read better when enlarged a little.
   const scale = Math.min(maxSide / Math.max(width, height), width < 800 ? 2 : 1);
-  width = Math.round(width * scale);
-  height = Math.round(height * scale);
+  width = Math.max(1, Math.round(width * scale));
+  height = Math.max(1, Math.round(height * scale));
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -95,4 +100,9 @@ export async function imageToCanvas(src, maxSide = 2400) {
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close?.();
   return canvas;
+}
+
+/** Draw any image (Blob/File/data URL) onto a canvas no larger than maxSide. */
+export async function imageToCanvas(src, maxSide = MAX_SIDE) {
+  return bitmapToCanvas(await decodeImage(src), maxSide);
 }

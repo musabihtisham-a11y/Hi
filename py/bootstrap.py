@@ -13,7 +13,9 @@ We register small stand-ins so markitdown imports cleanly:
   error. pdfminer keeps a form-feed between pages, which the page uses to put
   OCR text next to the page it came from.
 """
+import base64
 import io
+import re
 import sys
 import types
 
@@ -59,8 +61,31 @@ _md = MarkItDown(enable_plugins=False)
 _md.register_converter(PptxLiteConverter(), priority=-1.0)
 
 
+_images = []
+_DATA_URI = re.compile(r"(!\[[^\]]*\]\()data:(image/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)(\))")
+
+
+def _externalize(markdown):
+    """Move base64 pictures (from Word) out of the Markdown into _images."""
+    def swap(m):
+        try:
+            blob = base64.b64decode(m.group(3))
+        except Exception:
+            return m.group(0)
+        _images.append((blob, m.group(2)))
+        return f"{m.group(1)}md-image:{len(_images) - 1}{m.group(4)}"
+    return _DATA_URI.sub(swap, markdown)
+
+
 def convert(data, filename):
-    """Convert file bytes to Markdown. `data` is a JS Uint8Array or bytes."""
+    """Convert file bytes to Markdown. `data` is a JS Uint8Array or bytes.
+
+    Pictures are not inlined: the Markdown refers to them as md-image:N and
+    the bytes stay here until get_image(N) asks for one.
+    Returns {"markdown": str, "imageCount": int}.
+    """
+    global _images
+    _images = []
     if hasattr(data, "to_py"):
         data = data.to_py()
     ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else None
@@ -68,5 +93,18 @@ def convert(data, filename):
         io.BytesIO(bytes(data)),
         stream_info=StreamInfo(extension=ext, filename=filename),
         keep_data_uris=True,
+        image_sink=_images,
     )
-    return result.markdown
+    markdown = _externalize(result.markdown)
+    return {"markdown": markdown, "imageCount": len(_images)}
+
+
+def get_image(n):
+    """(bytes, content_type) of picture n from the last convert()."""
+    blob, content_type = _images[int(n)]
+    return blob, content_type
+
+
+def clear_images():
+    global _images
+    _images = []
