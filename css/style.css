@@ -121,6 +121,7 @@ body.busy .drop { opacity: .55; pointer-events: none; }
   padding: 4px 2px;
 }
 .preview img { max-width: 100%; height: auto; }
+.preview-note { color: var(--muted); font-size: .85rem; margin: 0 0 8px; }
 .preview table { border-collapse: collapse; display: block; overflow-x: auto; }
 .preview th, .preview td { border: 1px solid var(--line); padding: 6px 10px; }
 .preview blockquote { margin: 1em 0; padding: 4px 14px; border-left: 4px solid var(--accent); background: var(--accent-soft); border-radius: 0 10px 10px 0; }

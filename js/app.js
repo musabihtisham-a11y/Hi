@@ -299,25 +299,81 @@ function flash(button, text) {
 
 const tpl = $('#result-template');
 
-// Phones give JavaScript a small stack; Markdown with hundreds of nested
-// markers ("- - - - …", "> > > …") overflows the preview renderer. The
-// Markdown itself is fine, so retry with those runs flattened, then fall back
-// to plain text. Only the preview changes, never the result.
-const NESTED_MARKERS = /^([ \t]*)((?:(?:[-+*>]|\d{1,9}[.)])[ \t]+){3,})/gm;
-function renderPreview(el, md) {
-  const attempts = [md, md.replace(NESTED_MARKERS, (m, indent, run) => `${indent}${run.replace(/[-+*>]|(?<=\d)[.)]/g, (x) => '\\' + x)}`)];
-  for (const text of attempts) {
-    try {
-      el.innerHTML = DOMPurify.sanitize(marked.parse(text, { breaks: true }));
-      return;
-    } catch (e) {
-      console.warn('Preview failed, retrying', e);
-    }
+// The preview is rendered in a worker (js/preview-worker.js), so a file that
+// makes the Markdown parser hang can't freeze the page. If the answer takes
+// longer than PREVIEW_TIMEOUT_MS, the worker is replaced and the Markdown is
+// shown as plain text. Only the preview changes, never the result.
+const PREVIEW_TIMEOUT_MS = 3000;
+const PREVIEW_LIMIT = 300000; // characters; Copy and Save always get everything
+let previewWorker = null;
+let previewNextId = 1;
+const previewPending = new Map(); // id -> resolve(html | null)
+
+function getPreviewWorker() {
+  if (!previewWorker) {
+    const w = new Worker(new URL('./preview-worker.js', import.meta.url), { type: 'module' });
+    w.onmessage = ({ data }) => {
+      const resolve = previewPending.get(data.id);
+      if (!resolve) return;
+      previewPending.delete(data.id);
+      resolve(data.ok ? data.html : null);
+    };
+    w.onerror = () => resetPreviewWorker();
+    previewWorker = w;
   }
-  const pre = document.createElement('pre');
-  pre.textContent = md;
-  pre.style.whiteSpace = 'pre-wrap';
-  el.replaceChildren(pre);
+  return previewWorker;
+}
+
+// Drops the worker; every request still waiting on it is answered "failed".
+function resetPreviewWorker() {
+  previewWorker?.terminate();
+  previewWorker = null;
+  const waiting = [...previewPending.values()];
+  previewPending.clear();
+  for (const resolve of waiting) resolve(null);
+}
+
+function markdownToHtml(md) {
+  return new Promise((resolve) => {
+    const id = previewNextId++;
+    previewPending.set(id, resolve);
+    getPreviewWorker().postMessage({ id, md });
+  });
+}
+
+async function renderPreview(el, md) {
+  const seq = el.dataset.seq = String(Number(el.dataset.seq || 0) + 1);
+  const truncated = md.length > PREVIEW_LIMIT;
+  const text = truncated ? md.slice(0, PREVIEW_LIMIT) : md;
+  const loading = document.createElement('p');
+  loading.className = 'preview-note';
+  loading.textContent = 'Loading preview…';
+  el.replaceChildren(loading);
+
+  const timer = setTimeout(resetPreviewWorker, PREVIEW_TIMEOUT_MS);
+  const html = await markdownToHtml(text);
+  clearTimeout(timer);
+  if (el.dataset.seq !== seq) return; // a newer render has started
+
+  if (html != null) {
+    const body = document.createElement('div');
+    body.innerHTML = DOMPurify.sanitize(html);
+    el.replaceChildren(body);
+  } else {
+    const note = document.createElement('p');
+    note.className = 'preview-note';
+    note.textContent = 'Preview isn\'t available for this file. The Markdown is fine: use Copy or Save.';
+    const pre = document.createElement('pre');
+    pre.textContent = text;
+    pre.style.whiteSpace = 'pre-wrap';
+    el.replaceChildren(note, pre);
+  }
+  if (truncated) {
+    const note = document.createElement('p');
+    note.className = 'preview-note';
+    note.textContent = 'Preview shows the start only. Copy and Save include everything.';
+    el.append(note);
+  }
 }
 
 function renderResult(result, { open = false, prepend = false } = {}) {
@@ -332,19 +388,31 @@ function renderResult(result, { open = false, prepend = false } = {}) {
 
   const source = $('.source', node);
   const preview = $('.preview', node);
-  source.value = result.markdown;
+  let loaded = false;
   let previewDone = false;
   const showTab = (which) => {
     for (const b of node.querySelectorAll('.tab')) b.setAttribute('aria-selected', String(b.dataset.tab === which));
     source.hidden = which !== 'source';
     preview.hidden = which !== 'preview';
     if (which === 'preview' && !previewDone) {
-      renderPreview(preview, source.value);
       previewDone = true;
+      renderPreview(preview, source.value);
     }
   };
-  for (const b of node.querySelectorAll('.tab')) b.addEventListener('click', () => showTab(b.dataset.tab));
-  showTab('preview');
+  // Nothing is rendered until the card is opened: saved results can be many
+  // and large, and rendering them all at startup froze the page.
+  const fill = () => {
+    if (loaded) return;
+    loaded = true;
+    source.value = result.markdown;
+  };
+  for (const b of node.querySelectorAll('.tab')) {
+    b.addEventListener('click', () => { fill(); showTab(b.dataset.tab); });
+  }
+  node.addEventListener('toggle', () => {
+    if (node.open && !loaded) { fill(); showTab('preview'); }
+  });
+  if (open) { fill(); showTab('preview'); }
 
   // Edits in the Markdown box are kept.
   let saveTimer;

@@ -1,11 +1,11 @@
 // Service worker: makes the app work offline and receives files shared to it
 // from other apps (Android share sheet, when installed).
-const VERSION = 'v4';
+const VERSION = 'v5';
 const SHELL = `shell-${VERSION}`;
 const LIBS = `libs-${VERSION}`;
 const SHELL_FILES = [
   './', 'index.html', 'css/style.css', 'js/app.js', 'js/ocr.js', 'js/pdf-images.js',
-  'js/store.js', 'js/convert-worker.js', 'py/bootstrap.py', 'py/aes_shim.py', 'py/pptx_lite.py',
+  'js/store.js', 'js/convert-worker.js', 'js/preview-worker.js', 'py/bootstrap.py', 'py/aes_shim.py', 'py/pptx_lite.py',
   'manifest.webmanifest', 'icons/icon.svg', 'vendor/lib/marked.esm.js', 'vendor/lib/purify.es.mjs',
 ];
 
