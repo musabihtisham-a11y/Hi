@@ -89,7 +89,12 @@ const kindOf = (file) => {
   return 'other';
 };
 
-const quote = (text) => text.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
+// OCR text is plain words, not Markdown: escape anything at the start of a
+// line that Markdown would read as a list, quote or heading (arrows in
+// infographics often come out as ">>>" or "- -").
+const escapeLine = (l) => l.replace(/^(\s*)(?:([-+*>#])|(\d+)([.)]))/,
+  (m, sp, mark, num, dot) => (mark ? `${sp}\\${mark}` : `${sp}${num}\\${dot}`));
+const quote = (text) => text.split('\n').map((l) => (l ? `> ${escapeLine(l)}` : '>')).join('\n');
 
 async function convertPdf(file, bytes, report) {
   report('Reading text…', 0.3);
@@ -226,15 +231,17 @@ async function handleFiles(fileList) {
   setStatus(engineReady ? 'Starting…' : 'Getting the converter ready (first time takes a moment)…', 0);
   try {
     for (let i = 0; i < files.length; i++) {
+      let result;
       try {
-        const result = await convertFile(files[i], i, files.length);
-        await store.put(result);
-        renderResult(result, { open: true, prepend: true });
+        result = await convertFile(files[i], i, files.length);
       } catch (err) {
         if (err instanceof Cancelled) break;
         console.error(err);
         renderError(files[i], friendlyError(files[i], err), String(err?.message || err));
+        continue;
       }
+      try { await store.put(result); } catch (e) { console.warn('Could not save result', e); }
+      renderResult(result, { open: true, prepend: true });
     }
   } finally {
     busy = false;
@@ -292,6 +299,27 @@ function flash(button, text) {
 
 const tpl = $('#result-template');
 
+// Phones give JavaScript a small stack; Markdown with hundreds of nested
+// markers ("- - - - …", "> > > …") overflows the preview renderer. The
+// Markdown itself is fine, so retry with those runs flattened, then fall back
+// to plain text. Only the preview changes, never the result.
+const NESTED_MARKERS = /^([ \t]*)((?:(?:[-+*>]|\d{1,9}[.)])[ \t]+){3,})/gm;
+function renderPreview(el, md) {
+  const attempts = [md, md.replace(NESTED_MARKERS, (m, indent, run) => `${indent}${run.replace(/[-+*>]|(?<=\d)[.)]/g, (x) => '\\' + x)}`)];
+  for (const text of attempts) {
+    try {
+      el.innerHTML = DOMPurify.sanitize(marked.parse(text, { breaks: true }));
+      return;
+    } catch (e) {
+      console.warn('Preview failed, retrying', e);
+    }
+  }
+  const pre = document.createElement('pre');
+  pre.textContent = md;
+  pre.style.whiteSpace = 'pre-wrap';
+  el.replaceChildren(pre);
+}
+
 function renderResult(result, { open = false, prepend = false } = {}) {
   const node = tpl.content.firstElementChild.cloneNode(true);
   node.dataset.id = result.id;
@@ -311,7 +339,7 @@ function renderResult(result, { open = false, prepend = false } = {}) {
     source.hidden = which !== 'source';
     preview.hidden = which !== 'preview';
     if (which === 'preview' && !previewDone) {
-      preview.innerHTML = DOMPurify.sanitize(marked.parse(source.value, { breaks: true }));
+      renderPreview(preview, source.value);
       previewDone = true;
     }
   };
@@ -404,7 +432,9 @@ async function takeSharedFiles() {
 // ---------- start ----------
 (async () => {
   try {
-    for (const r of await store.all()) renderResult(r);
+    for (const r of await store.all()) {
+      try { renderResult(r); } catch (e) { console.warn('Could not show a saved result', e); }
+    }
   } catch (e) {
     console.warn('History unavailable', e);
   }
