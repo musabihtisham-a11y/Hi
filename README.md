@@ -64,6 +64,9 @@ All libraries are copied into `vendor/` so the site needs no CDN.
   ignored.
 - Infographic OCR gives the words, not the layout: numbers and labels come
   out as lines of text.
+- Simple tables in pictures (3+ rows lined up in the same columns, with or
+  without grid lines) become Markdown tables. Complex ones (merged cells, no
+  clear columns) come out as lines of text.
 - Old `.doc`/`.ppt` files, Excel files and password-protected PDFs aren't
   supported.
 
