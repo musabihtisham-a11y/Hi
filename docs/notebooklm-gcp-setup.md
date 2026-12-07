@@ -19,6 +19,17 @@ Two separate logins, don't confuse them:
 | A. Me / Claude → my server | Keep strangers out | Cloudflare Access or Google OAuth (step 7) |
 | B. My server → NotebookLM | Act as me in NotebookLM | notebooklm-py browser cookies (step 3). NotebookLM has no official API or OAuth scope, so OAuth can't replace this. |
 
+## Update 2026-12-07: reuse the WhatsApp connector's setup
+
+The VM "running on my Google Cloud" is the **WhatsApp connector VM (`wa-bridge`)**, set up in earlier laptop sessions ("WhatsApp connector Google Cloud deployment", "WhatsApp MCP bridge setup"). It already has the networking this plan was aiming for:
+
+- External IPv4 removed (2026-12-07); runs on a free external IPv6 address. Services still work.
+- SSH only via IAP: `gcloud compute ssh wa-bridge --tunnel-through-iap`. gcloud is installed on the laptop; see the laptop's memory note `wa-bridge-ssh-iap` for the exact path and config.
+- Exposed to Claude through **Tailscale Funnel** (a `*.ts.net` HTTPS URL), locked with a passphrase (unauthenticated requests get 401). There's no Cloudflare and no domain needed.
+- The full WhatsApp plan is on the laptop: `C:\Users\<me>\.claude\plans\sunny-gathering-tower-*.md`.
+
+**Revised approach:** copy the WhatsApp pattern instead of Cloudflare. Run notebooklm-py on the same VM if memory allows (check `free -m` first, since e2-micro has 1 GB and the WhatsApp bridge and connector already use some of it), and expose it with Tailscale Funnel on a different path or port with its own passphrase. Steps 1, 5 and 6 below are therefore already done, or get replaced by Tailscale. The VM is IPv6-only, so install uv via `pipx install uv` (PyPI works over IPv6; GitHub doesn't).
+
 ## Review of the networking ideas
 
 1. **Drop the external IPv4: yes, with a catch.**
