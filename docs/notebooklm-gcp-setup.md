@@ -1,0 +1,86 @@
+# Always-on NotebookLM MCP on Google Cloud (free tier)
+
+## Context
+
+Goal: Claude (phone, claude.ai/code cloud sessions) can reach my NotebookLM notebooks **while my laptop is off**.
+
+Today notebooklm-py runs only as a Claude desktop extension on the laptop, so it dies when the laptop sleeps. Plan: run a separate copy on a Google Cloud **Always Free e2-micro VM**, expose it through a **Cloudflare Tunnel**, protect it with **Google sign-in**, and add it to Claude as a **custom connector**.
+
+Status: the VM has been created and is running. Everything after that still needs confirming.
+
+```
+Claude ──HTTPS──▶ Cloudflare (Access / Google sign-in) ──▶ Tunnel ──▶ e2-micro VM: notebooklm-py MCP (localhost) ──cookies──▶ NotebookLM
+```
+
+Two separate logins, don't confuse them:
+
+| Login | Purpose | How |
+|---|---|---|
+| A. Me / Claude → my server | Keep strangers out | Cloudflare Access or Google OAuth (step 7) |
+| B. My server → NotebookLM | Act as me in NotebookLM | notebooklm-py browser cookies (step 3). NotebookLM has no official API or OAuth scope, so OAuth can't replace this. |
+
+## Review of the networking ideas
+
+1. **Drop the external IPv4: yes, with a catch.**
+   - In-use external IPv4 is billed at roughly $0.005/hr, about $3.65 a month.
+   - Without it, the VM has **no outbound internet**: no apt, no PyPI, no Google, no Cloudflare.
+   - Cloud NAT would fix that but costs money.
+   - So dropping IPv4 only works **together with IPv6** (point 3).
+2. **SSH through IAP: good, and free.**
+   - Needs a firewall rule allowing ingress from `35.235.240.0/20` on tcp:22.
+   - My account needs the *IAP-secured Tunnel User* role.
+   - Command: `gcloud compute ssh VM_NAME --zone ZONE --tunnel-through-iap`
+3. **IPv6 / outbound tunnel: half right.**
+   - An external IPv6 address has no hourly charge **and gives outbound internet**. That's the real fix.
+   - A Cloudflare Tunnel or Tailscale does **not** give the VM internet access; it *needs* outbound internet to work. Its job is to expose the MCP server **without opening inbound ports**.
+   - IPv6 gotchas:
+     - The subnet must be **dual-stack**. Auto-mode VPCs can't do that, so the network may need converting to custom mode, which can't be undone. Changing the VM's network interface may require stopping the VM.
+     - **github.com has no IPv6**, so the official `uv` install script fails. Install uv from PyPI instead (`pipx install uv`).
+     - Debian mirrors, PyPI, Google and Cloudflare all work over IPv6.
+   - **Simplest route:** keep IPv4 for the hour or two of installing (costs pennies), then switch to IPv6-only. Runtime traffic (Google and Cloudflare) works over IPv6.
+
+## Checklist
+
+| # | Step | Status |
+|---|---|---|
+| 0 | Confirm the VM: region us-central1, us-west1 or us-east1; e2-micro; standard persistent disk of 30 GB or less; note whether external IPv4 is attached. Set a **£1 budget alert**. | VM created ✅ / rest ⬜ confirm |
+| 1 | Firewall: deny all inbound except IAP SSH (`35.235.240.0/20`, tcp:22). SSH only with `--tunnel-through-iap`. | ⬜ |
+| 2 | Install while IPv4 is still on: a non-root service user, `pipx` then `uv`, `notebooklm-py[mcp]`, cloudflared (Cloudflare's apt repo), unattended-upgrades. | ⬜ |
+| 3 | NotebookLM login: on the laptop, create a **separate profile** with `notebooklm login`, then copy its `storage_state.json` to the VM myself and `chmod 600` it for the service user. | ⬜ |
+| 4 | MCP over HTTP, on **localhost only**: use notebooklm-py's HTTP transport if it has one, otherwise wrap it with `mcp-proxy` or `supergateway`. Run it as a systemd service with `Restart=always`. | ⬜ |
+| 5 | Switch the network: make the subnet dual-stack, give the VM an external IPv6 address, set External IPv4 to **None**. Check from the VM: `curl -6 https://pypi.org`, `curl https://notebooklm.google.com`. | ⬜ |
+| 6 | Cloudflare Tunnel: a **named** tunnel on my domain (quick tunnels won't do), cloudflared as a systemd service pointing at the localhost MCP port, `--edge-ip-version auto`. | ⬜ |
+| 7 | Who may connect. **A (try first):** Cloudflare Access with Google as the sign-in method, only my email. **B (fallback):** if Claude's connector can't complete the Access sign-in, Google OAuth on the VM using FastMCP's Google provider, with a client from APIs & Services → Credentials. The client secret stays on the VM only. | ⬜ |
+| 8 | Add the tunnel URL to Claude as a custom connector. Test with `server_info`, then `notebook_list`. | ⬜ |
+| 9 | Keep Google security alerts on. Cookies used from a data-centre address may trigger alerts or need re-login more often. | ⬜ ongoing |
+
+## Rules
+
+- **Never reuse the laptop extension's `default` profile** on the VM. Two servers sharing one login file corrupt it.
+- **Never paste** cookies, `storage_state.json`, OAuth client secrets or tunnel tokens into any chat, Gemini included.
+- Don't use the master-token (headless) login. It's a durable full-account credential that survives password changes.
+- Before creating anything, check cost claims against Google's free-tier page. The rules change.
+
+## Resume in a new session
+
+1. Start a Claude Code session on the repo `musabihtisham-a11y/Hi`, branch `claude/offline-project-context-github-v36kv5`.
+2. Say: *"Read docs/notebooklm-gcp-setup.md and continue from step 0."*
+3. Claude can't reach my Google Cloud account from a cloud session. Claude writes the exact commands, I run them in Cloud Shell or over SSH and paste back the output (never secrets), and Claude updates the Status column here.
+
+## Prompt for Gemini Cloud Assist (updated)
+
+```
+I have an Always Free e2-micro VM already running on Google Cloud. I want to finish setting it up and stay at £0/month. Guide me one step at a time and wait for me to confirm each step. Give exact gcloud commands (I use Cloud Shell) or console click paths.
+
+Goal: host "notebooklm-py" (open-source Python client for Google NotebookLM, from PyPI) as an MCP server on localhost, exposed over HTTPS only through a Cloudflare Tunnel. No inbound ports open except SSH via IAP.
+
+Steps:
+1. Check my VM against Always Free limits (region us-central1/us-west1/us-east1, e2-micro, standard persistent disk ≤30 GB) and flag anything that could cost money. Help me set a £1 budget alert.
+2. Firewall: allow only IAP SSH (35.235.240.0/20, tcp:22), deny all other inbound. Make sure my account has the IAP-secured Tunnel User role.
+3. While the VM still has external IPv4: create a non-root service user, install pipx, install uv via pipx (not the GitHub install script), install notebooklm-py with its MCP extra, install cloudflared from Cloudflare's apt repository, enable unattended-upgrades.
+4. Tell me where to put a login state file I will copy over myself, and how to make it readable only by the service user. Never ask me to paste credentials into this chat.
+5. Run the MCP server over HTTP on localhost as a systemd service with Restart=always. If it only supports stdio, help me wrap it with mcp-proxy or supergateway.
+6. Switch networking to avoid the IPv4 charge: make my subnet dual-stack (tell me if my VPC is auto-mode and must be converted to custom mode, and that this can't be undone), give the VM an external IPv6 address, then set External IPv4 to None. Tell me if the VM must be stopped for this. Then verify outbound access over IPv6 to pypi.org, notebooklm.google.com and Cloudflare.
+7. Run cloudflared as a systemd service for a named tunnel pointing at the local MCP port, with --edge-ip-version auto. I'll do the Cloudflare dashboard side; tell me which values I'll need there.
+8. End with a checklist confirming it all runs and I'm still within the free tier.
+```
