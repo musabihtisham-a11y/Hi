@@ -54,13 +54,13 @@ The VM "running on my Google Cloud" is the **WhatsApp connector VM (`wa-bridge`)
 
 | # | Step | Status |
 |---|---|---|
-| 0 | Confirm the VM: region us-central1, us-west1 or us-east1; e2-micro; standard persistent disk of 30 GB or less; note whether external IPv4 is attached. Set a **£1 budget alert**. | VM created ✅ / rest ⬜ confirm |
-| 1 | Firewall: deny all inbound except IAP SSH (`35.235.240.0/20`, tcp:22). SSH only with `--tunnel-through-iap`. | ⬜ |
+| 0 | Confirm the VM: region us-central1, us-west1 or us-east1; e2-micro; standard persistent disk of 30 GB or less; note whether external IPv4 is attached. Set a **£1 budget alert**. | ✅ 2026-12-09: wa-bridge, e2-micro, us-east1-b, 30 GB, no IPv4, £1 budget |
+| 1 | Firewall: deny all inbound except IAP SSH (`35.235.240.0/20`, tcp:22). SSH only with `--tunnel-through-iap`. | ✅ IAP rule exists; no IPv4 and no IPv6 ingress rules, so nothing else reaches the VM |
 | 2 | Install while IPv4 is still on: a non-root service user, `pipx` then `uv`, `notebooklm-py[mcp]`, cloudflared (Cloudflare's apt repo), unattended-upgrades. | ⬜ |
 | 3 | NotebookLM login: on the laptop, create a **separate profile** with `notebooklm login`, then copy its `storage_state.json` to the VM myself and `chmod 600` it for the service user. | ⬜ |
 | 4 | MCP over HTTP, on **localhost only**: use notebooklm-py's HTTP transport if it has one, otherwise wrap it with `mcp-proxy` or `supergateway`. Run it as a systemd service with `Restart=always`. | ⬜ |
-| 5 | Switch the network: make the subnet dual-stack, give the VM an external IPv6 address, set External IPv4 to **None**. Check from the VM: `curl -6 https://pypi.org`, `curl https://notebooklm.google.com`. | ⬜ |
-| 6 | Cloudflare Tunnel: a **named** tunnel on my domain (quick tunnels won't do), cloudflared as a systemd service pointing at the localhost MCP port, `--edge-ip-version auto`. | ⬜ |
+| 5 | Switch the network: make the subnet dual-stack, give the VM an external IPv6 address, set External IPv4 to **None**. Check from the VM: `curl -6 https://pypi.org`, `curl https://notebooklm.google.com`. | ✅ done for WhatsApp (IPv6-only) |
+| 6 | Cloudflare Tunnel: a **named** tunnel on my domain (quick tunnels won't do), cloudflared as a systemd service pointing at the localhost MCP port, `--edge-ip-version auto`. | ➖ replaced by Tailscale Funnel on :8443 |
 | 7 | Who may connect. **A (try first):** Cloudflare Access with Google as the sign-in method, only my email. **B (fallback):** if Claude's connector can't complete the Access sign-in, Google OAuth on the VM using FastMCP's Google provider, with a client from APIs & Services → Credentials. The client secret stays on the VM only. | ⬜ |
 | 8 | Add the tunnel URL to Claude as a custom connector. Test with `server_info`, then `notebook_list`. | ⬜ |
 | 9 | Keep Google security alerts on. Cookies used from a data-centre address may trigger alerts or need re-login more often. | ⬜ ongoing |
