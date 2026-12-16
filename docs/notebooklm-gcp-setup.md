@@ -6,7 +6,7 @@ Goal: Claude (phone, claude.ai/code cloud sessions) can reach my NotebookLM note
 
 Today notebooklm-py runs only as a Claude desktop extension on the laptop, so it dies when the laptop sleeps. Plan: run a separate copy on a Google Cloud **Always Free e2-micro VM**, expose it through a **Cloudflare Tunnel**, protect it with **Google sign-in**, and add it to Claude as a **custom connector**.
 
-Status: the VM has been created and is running. Everything after that still needs confirming.
+Status (2026-12-16): **live**. Claude connects to `https://notebooklm.tail8d34c8.ts.net/mcp`. The Cloudflare parts below are the original plan, replaced by Tailscale Funnel; see "Current setup".
 
 ```
 Claude ──HTTPS──▶ Cloudflare (Access / Google sign-in) ──▶ Tunnel ──▶ e2-micro VM: notebooklm-py MCP (localhost) ──cookies──▶ NotebookLM
@@ -29,6 +29,20 @@ The VM "running on my Google Cloud" is the **WhatsApp connector VM (`wa-bridge`)
 - The full WhatsApp plan is on the laptop: `C:\Users\<me>\.claude\plans\sunny-gathering-tower-*.md`.
 
 **Revised approach:** copy the WhatsApp pattern instead of Cloudflare. Run notebooklm-py on the same VM if memory allows (check `free -m` first, since e2-micro has 1 GB and the WhatsApp bridge and connector already use some of it), and expose it with Tailscale Funnel on a different path or port with its own passphrase. Steps 1, 5 and 6 below are therefore already done, or get replaced by Tailscale. The VM is IPv6-only, so install uv via `pipx install uv` (PyPI works over IPv6; GitHub doesn't).
+
+## Current setup (2026-12-16)
+
+```
+Claude ──HTTPS :443──▶ Tailscale Funnel (notebooklm.tail8d34c8.ts.net) ──▶ tailscaled-nlm ──▶ 127.0.0.1:9420 (nlm-mcp) ──cookies──▶ NotebookLM
+```
+
+- **Why a second Tailscale copy:** adding the `:8443` address to Claude failed because connectors only support port 443, and WhatsApp already uses 443 on `wa-bridge.tail8d34c8.ts.net`. The second copy gives NotebookLM its own name, so its own port 443.
+- **Service:** `tailscaled-nlm` (userspace networking, state in `/var/lib/tailscale-nlm`, MemoryMax=200M, starts on boot).
+- **Always pass its socket** for NotebookLM; without it, `tailscale` commands act on WhatsApp's copy:
+  `sudo tailscale --socket=/run/tailscale-nlm/tailscaled.sock funnel status`
+- **Funnel:** turned on with `funnel --bg 9420` on that socket. The old `:8443` Funnel on `wa-bridge` is off.
+- **Sign-in address:** `NOTEBOOKLM_MCP_OAUTH_BASE_URL=https://notebooklm.tail8d34c8.ts.net` in `/etc/notebooklm-mcp.env` (no port or path; must match the public name). Restart `nlm-mcp` after changing it.
+- **Health check:** `/mcp` on both `notebooklm` and `wa-bridge` should return 401 without signing in.
 
 ## Review of the networking ideas
 
@@ -60,9 +74,9 @@ The VM "running on my Google Cloud" is the **WhatsApp connector VM (`wa-bridge`)
 | 3 | NotebookLM login: on the laptop, create a **separate profile** with `notebooklm login`, then copy its `storage_state.json` to the VM myself and `chmod 600` it for the service user. | ✅ 2026-12-09: profile `vm` on VM (nlm, 600); service up, reaches NotebookLM, ~140 MB; unauthenticated `/mcp` → 401 |
 | 4 | MCP over HTTP, on **localhost only**: use notebooklm-py's HTTP transport if it has one, otherwise wrap it with `mcp-proxy` or `supergateway`. Run it as a systemd service with `Restart=always`. | ✅ built-in HTTP on 127.0.0.1:9420, unit `nlm-mcp` enabled (MemoryMax=300M), starts once the login file exists; config in `/etc/notebooklm-mcp.env` (root 600) |
 | 5 | Switch the network: make the subnet dual-stack, give the VM an external IPv6 address, set External IPv4 to **None**. Check from the VM: `curl -6 https://pypi.org`, `curl https://notebooklm.google.com`. | ✅ done for WhatsApp (IPv6-only) |
-| 6 | Cloudflare Tunnel: a **named** tunnel on my domain (quick tunnels won't do), cloudflared as a systemd service pointing at the localhost MCP port, `--edge-ip-version auto`. | ➖ replaced by Tailscale Funnel on :8443 |
-| 7 | Who may connect. **A (try first):** Cloudflare Access with Google as the sign-in method, only my email. **B (fallback):** if Claude's connector can't complete the Access sign-in, Google OAuth on the VM using FastMCP's Google provider, with a client from APIs & Services → Credentials. The client secret stays on the VM only. | ✅ notebooklm-py's built-in password OAuth; Funnel `https://wa-bridge.tail8d34c8.ts.net:8443` → :9420 |
-| 8 | Add the tunnel URL to Claude as a custom connector. Test with `server_info`, then `notebook_list`. | ⬜ |
+| 6 | Cloudflare Tunnel: a **named** tunnel on my domain (quick tunnels won't do), cloudflared as a systemd service pointing at the localhost MCP port, `--edge-ip-version auto`. | ➖ replaced by Tailscale Funnel on :443, via a second Tailscale copy (`tailscaled-nlm`) |
+| 7 | Who may connect. **A (try first):** Cloudflare Access with Google as the sign-in method, only my email. **B (fallback):** if Claude's connector can't complete the Access sign-in, Google OAuth on the VM using FastMCP's Google provider, with a client from APIs & Services → Credentials. The client secret stays on the VM only. | ✅ notebooklm-py's built-in password OAuth; Funnel `https://notebooklm.tail8d34c8.ts.net` → :9420 |
+| 8 | Add the tunnel URL to Claude as a custom connector. Test with `server_info`, then `notebook_list`. | ✅ 2026-12-16: connected at `https://notebooklm.tail8d34c8.ts.net/mcp`; both tests passed |
 | 9 | Keep Google security alerts on. Cookies used from a data-centre address may trigger alerts or need re-login more often. | ⬜ ongoing |
 
 ## Rules
